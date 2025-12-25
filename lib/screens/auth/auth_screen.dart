@@ -55,6 +55,7 @@ class _AuthPageState extends State<AuthPage> {
     // Watch Supabase session
     _fetchSession();
     _spb.auth.onAuthStateChange.listen((data) {
+      if (!mounted) return;
       if (data.event == AuthChangeEvent.signedIn && _mode != 'edit') {
         context.pushReplacement('/');
       } else if (data.event == AuthChangeEvent.signedOut) {
@@ -251,7 +252,7 @@ class _AuthPageState extends State<AuthPage> {
       } else if (_mode == 'forgot') {
         // Wait for password reset
       } else {
-        context.pushReplacement('/');
+        if (mounted) context.pushReplacement('/');
       }
     } catch (e) {
       debugPrint('OTP verify error: $e');
@@ -297,7 +298,7 @@ class _AuthPageState extends State<AuthPage> {
     }
   }
 
-  // Login Handler using REST API
+  // Login Handler
   Future<void> _handleLogin() async {
     if (!_validPhone(_phoneC.text)) {
       _showError('Enter a valid +91 phone number');
@@ -309,41 +310,26 @@ class _AuthPageState extends State<AuthPage> {
     }
     setState(() => _loading = true);
     try {
-      final response = await http.post(
-        Uri.parse(
-            '${dotenv.env['SUPABASE_URL']}/auth/v1/token?grant_type=password'),
-        headers: {
-          'Content-Type': 'application/json',
-          'apikey': dotenv.env['SUPABASE_ANON_KEY']!,
-        },
-        body: jsonEncode({
-          'phone': _phoneC.text,
-          'password': _passC.text,
-        }),
+      // Use Supabase SDK for login
+      final response = await _spb.auth.signInWithPassword(
+        phone: _phoneC.text,
+        password: _passC.text,
       );
 
-      if (response.statusCode == 200) {
-        final data = jsonDecode(response.body);
-        final refreshToken = data['refresh_token'] as String;
-
-        // Set Supabase session manually using refresh token
-        await _spb.auth.setSession(refreshToken);
-
+      if (response.user != null) {
         // Update profile with phone number
-        final user = await _spb.auth.getUser();
         await _spb.from('profiles').upsert({
-          'id': user.user!.id,
+          'id': response.user!.id,
           'phone_number': _phoneC.text,
           'updated_at': DateTime.now().toIso8601String(),
         });
 
         _showSuccess('Login successful');
-        context.pushReplacement('/');
-      } else {
-        final error = jsonDecode(response.body)['error_description'] ??
-            'Invalid credentials';
-        _showError(error);
+        if (mounted) context.pushReplacement('/');
       }
+    } on AuthException catch (e) {
+      debugPrint('Login error: $e');
+      _showError(e.message);
     } catch (e) {
       debugPrint('Login error: $e');
       _showError('Login failed: Network error');
